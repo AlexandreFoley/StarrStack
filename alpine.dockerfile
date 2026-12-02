@@ -6,7 +6,9 @@
 # (os=${ARR_OS:-linux}; ubi builds are unaffected - the default is unchanged).
 
 # Stage 1: base builder with common tools and GNU-user-tool shims
-FROM alpine:3.24 AS builder-base
+# Base pinned to the current v3.24 patch release (3.24.4). OpenSSH is not
+# installed in this image, so CVE-2026-123158 does not apply.
+FROM alpine:3.24.4 AS builder-base
 
 ARG TARGETARCH
 
@@ -47,7 +49,7 @@ RUN echo "Building Prowlarr ${PROWLARR_VERSION}" && \
 # Asset naming is unpackerr_<ver>_linux_<arch>.tar.gz (changed in v0.16; the
 # old unpackerr.<arch>.linux.gz only existed up to 0.15.x). The release ships
 # checksums.sha256.txt - verify the archive against it (moving-target integrity).
-FROM alpine:3.24 AS unpackerr-builder
+FROM alpine:3.24.4 AS unpackerr-builder
 ARG UNPACKERR_VERSION
 ARG TARGETARCH
 RUN apk add --no-cache curl && \
@@ -74,7 +76,7 @@ COPY scripts/deduplicate.sh /deduplicate.sh
 RUN bash /deduplicate.sh
 
 # Stage 7: Final stage - minimal image with only what's needed
-FROM alpine:3.24 AS final
+FROM alpine:3.24.4 AS final
 
 ARG RADARR_VERSION
 ARG SONARR_VERSION

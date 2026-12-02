@@ -15,7 +15,7 @@ Goal: an Alpine-based variant of the ubi9-init image (`ubi.dockerfile`) that
 
 | Decision | Choice | Why |
 |---|---|---|
-| Base image | `alpine:3.24` | pinned; matches linuxserver's arr images |
+| Base image | `alpine:3.24.4` | pinned to the current v3.24 patch release; matches linuxserver's arr images |
 | Glibc vs musl app builds | `os=linuxmusl` (`ARR_OS=linuxmusl`) | the ubi `os=linux` (glibc) tarballs do not run on musl. Verified: all three APIs serve musl tarballs (`Radarr...linux-musl-core-x64.tar.gz`, `Prowlarr...linux-musl-core-x64.tar.gz`, `Sonarr.main...linux-musl-x64.tar.gz`) |
 | Init (PID 1) | `tini` as PID 1, with `scripts/container-init.sh` as the supervised OpenRC entrypoint | `openrc-init` was the original choice, but it **cannot terminate a rootless container, verified empirically**: its shutdown path ends in `reboot(2)` which the kernel denies without init-userns `CAP_SYS_BOOT`, and PID 1 is SIGKILL-immune in rootless runtimes (SIGKILL/SIGTERM/pkill from inside are all no-ops). tini reaps orphaned children and forwards TERM/INT; the wrapper runs exactly the runlevels openrc-init would (`openrc sysinit`, `openrc boot`, `openrc default`), handles SIGTERM via `openrc shutdown`, and **exits when a required oneshot fails** → container stops. The wrapper blocks on a background sleep while idle: a bare `wait` returns immediately when it has no tracked jobs, which burned 100% of a core (issue #25) |
 | Oneshot failure (`FailureAction=exit` parity) | failed `initialize`/`configure-*` touches `/run/starr-failed`; the init wrapper exits after the runlevel | `openrc default` exits 0 even when services fail (verified), so the exit code is unusable; the marker file is the reliable signal. No dependency on `openrc-shutdown`/reboot(), which cannot work rootless |
@@ -72,13 +72,13 @@ Builders run `ARR_OS=linuxmusl`; the ubi9 build never sets it → identical URLs
 ## Stage architecture (mirror of ubi.dockerfile)
 
 ```
-builder-base (alpine:3.24 + bash, GNU wget, GNU-user-tool shims, mkdir /etc/systemd/system)
+builder-base (alpine:3.24.4 + bash, GNU wget, GNU-user-tool shims, mkdir /etc/systemd/system)
  ├─ radarr-builder            bash arrstack-install.sh radarr   radarr root   (ARR_OS=linuxmusl)
  ├─ sonarr-builder            bash arrstack-install.sh sonarr   sonarr root
  ├─ prowlarr-builder          bash arrstack-install.sh prowlarr prowlarr root
  ├─ unpackerr-builder         curl unpackerr_<ver>_linux_<arch>.tar.gz + sha256 check → /usr/bin/unpackerr
  └─ consolidator              merges /opt + units, package_info, deduplicate.sh
-final (alpine:3.24 + openrc/busybox-openrc/bash/curl/jq/icu-libs/sqlite-libs/runuser/tini
+final (alpine:3.24.4 + openrc/busybox-openrc/bash/curl/jq/icu-libs/sqlite-libs/runuser/tini
         + init wrapper + init scripts)   ENTRYPOINT ["/sbin/tini", "--"] CMD ["/sbin/init"]
 ```
 
