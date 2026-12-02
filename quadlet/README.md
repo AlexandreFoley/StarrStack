@@ -8,6 +8,12 @@ This directory contains the Quadlet units for StarrStack:
 
 The units are meant to be copied into `~/.config/containers/systemd/` and managed with `systemctl --user`.
 
+The `starr.container` unit uses the Alpine image (`:alpine`). That image ships
+tini as its entrypoint, so PID 1 reaps orphaned children and forwards
+`TERM`/`INT` to the OpenRC entrypoint. Do not add `Init=true`: it would start a
+second init process without adding anything the image's tini does not already
+do.
+
 ## Install The Quadlet Units
 
 Copy the contained `starrstack` folder into your user Quadlet folder:

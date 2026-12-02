@@ -94,6 +94,30 @@ def test_alpine_dockerfile_enables_each_service(name):
     )
 
 
+def test_alpine_pid1_is_tini():
+    """tini must be PID 1 so orphan reaping and signal forwarding do not
+    depend on the shell. The entrypoint itself must not try to be PID 1."""
+    dockerfile = (REPO_ROOT / "alpine.dockerfile").read_text()
+    assert re.search(r"apk add[^\n]*\btini\b", dockerfile), \
+        "alpine.dockerfile no longer installs tini"
+    assert 'ENTRYPOINT ["/sbin/tini", "--"]' in dockerfile, \
+        "alpine.dockerfile no longer starts the container under tini"
+
+
+def test_container_init_does_not_busy_wait():
+    """Issue #25: a bare `wait` returns immediately when the shell has no
+    tracked jobs, so `while :; do wait; done` pins a CPU core. The entrypoint
+    must block on a background sleep and wait for that PID."""
+    cinit = (REPO_ROOT / "scripts" / "container-init.sh").read_text()
+    assert not re.search(
+        r"while\s*:\s*;\s*do\s*\n\s*wait\s*\n\s*done", cinit
+    ), "container-init.sh has a bare `wait` loop (busy-spins at 100% CPU)"
+    assert re.search(
+        r"while\s*:\s*;\s*do\s*\n\s*sleep\s+\S+\s*&\s*\n\s*wait\s+\$!\s*\n\s*done",
+        cinit,
+    ), "container-init.sh must block on a background sleep and wait for it"
+
+
 def test_no_orphan_initd_scripts():
     fles = {p.name: p for p in OPENRC_DIR.iterdir()}
     expected = set(ONESHOOTS) | set(DAEMONS)
@@ -104,7 +128,7 @@ def test_no_orphan_initd_scripts():
 
 def test_unpackerr_env_segregation():
     """Unpackerr's UN_* env must come from /etc/conf.d/unpackerr (written by
-    the PID-1 harvest), not from initialize.sh's systemd drop-in + sed/eval.
+    the entrypoint harvest), not from initialize.sh's systemd drop-in + sed/eval.
     The systemd drop-in path survives in initialize.sh only for the ubi build
     and must be guarded by the /run/systemd/system check."""
     init_sh = (REPO_ROOT / "scripts" / "initialize.sh").read_text()
@@ -122,7 +146,7 @@ def test_unpackerr_env_segregation():
     assert "environment.conf" not in initd
     assert "/etc/conf.d/unpackerr" in initd
 
-    # PID-1 harvest covers every service's prefix
+    # entrypoint harvest covers every service's prefix
     for svc in ("radarr", "sonarr", "prowlarr", "unpackerr",
                 "initialize", "configure-indexers", "configure-downloadclients"):
         assert f"/etc/conf.d/{svc}" in cinit, f"harvest misses {svc}"

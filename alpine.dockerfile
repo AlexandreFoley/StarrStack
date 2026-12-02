@@ -1,7 +1,7 @@
 # Alpine (musl) variant of the Starr stack image.
 # Mirrors ubi.dockerfile stage-for-stage; final stage ~250MB smaller.
-# One behavior difference by design: PID 1 is openrc-init, and a failed
-# oneshot (initialize/configure-*) powers the container off (FailureAction=exit parity).
+# One behavior difference by design: PID 1 is tini, and a failed oneshot
+# (initialize/configure-*) stops the container (FailureAction=exit parity).
 # Requires the ARR_OS parameterization in scripts/arrstack-install.sh
 # (os=${ARR_OS:-linux}; ubi builds are unaffected - the default is unchanged).
 
@@ -99,13 +99,15 @@ LABEL org.opencontainers.image.title="Starr Stack" \
 
 # icu-libs/sqlite-libs: musl .NET needs them (same as linuxserver's arr images).
 # runuser: initialize.sh probes /media as a service user.
-# busybox-openrc wires /etc/inittab-style openrc boot for openrc-init.
+# busybox-openrc provides the base OpenRC init scripts for the runlevels.
+# tini: PID 1. It reaps orphaned children and forwards TERM/INT to the OpenRC
+# entrypoint; a shell's `wait` cannot reap arbitrary orphans.
 # openrc strips the container environment by default (env_filter in
 # src/shared/misc.c); the runtime env (API keys etc.) reaches each service
 # per-service via /etc/conf.d/<service> files written by container-init.sh's
 # harvest — no rc_env_allow needed (and no cross-service leakage).
 # Docker supplies a read-only cgroup v2 mount; this image has no limits.
-RUN apk add --no-cache openrc busybox-openrc bash curl jq icu-libs sqlite-libs runuser ca-certificates && \
+RUN apk add --no-cache openrc busybox-openrc bash curl jq icu-libs sqlite-libs runuser ca-certificates tini && \
     for u in radarr sonarr prowlarr unpackerr; do \
         addgroup -S "$u" && adduser -S -H -G "$u" "$u"; \
     done && \
@@ -128,10 +130,11 @@ COPY scripts/configure-indexers.sh /usr/local/bin/configure-indexers.sh
 COPY scripts/configure-downloadclients.sh /usr/local/bin/configure-downloadclients.sh
 RUN chmod +x /usr/local/bin/initialize.sh /usr/local/bin/configure-indexers.sh /usr/local/bin/configure-downloadclients.sh
 
-# Container init (PID 1): runs the same OpenRC runlevels as openrc-init but
+# Container entrypoint: runs the same OpenRC runlevels as openrc-init but
 # exits when a required oneshot fails (openrc-init cannot terminate a rootless
 # container - its reboot(2) shutdown path needs init-userns CAP_SYS_BOOT, and
-# PID 1 is SIGKILL-immune in rootless runtimes, verified empirically).
+# PID 1 is SIGKILL-immune in rootless runtimes, verified empirically). tini is
+# PID 1 and supervises this script (see ENTRYPOINT below).
 # rm the base's /sbin/init busybox symlink first: buildkit's overlay copy-up
 # fails to exec /bin/sh in the step after COPYing over a base symlink
 # (works fine under buildah; breaks under GitHub's docker buildx, verified).
@@ -170,6 +173,9 @@ ENV RADARR__AUTH__ENABLED="true" \
     PROWLARR__SERVER__PORT="9696" \
     PROWLARR__AUTH__METHOD="Forms"
 
-# sbin/init wrapper: openrc sysinit + boot + default, exits on oneshot failure
-# (FailureAction=exit parity; see scripts/container-init.sh).
+# tini is PID 1: it reaps orphaned children and forwards TERM/INT to the
+# OpenRC entrypoint, which runs the runlevels and stops OpenRC on shutdown.
+# The entrypoint exits on a required oneshot failure (FailureAction=exit
+# parity; see scripts/container-init.sh).
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["/sbin/init"]

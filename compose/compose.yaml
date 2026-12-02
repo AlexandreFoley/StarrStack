@@ -1,10 +1,14 @@
 
 services:
   starr:
-    image: localhost/starr-test:latest
+    # Alpine variant: OpenRC under tini. The image's tini entrypoint is PID 1
+    # (reaps orphans, forwards TERM/INT), so no runtime `init: true` is needed.
+    image: localhost/starr-test-alpine:latest
     container_name: starr
     restart: unless-stopped
     tty: true
+    tmpfs:
+      - /run
     
     # Port mappings
     ports:

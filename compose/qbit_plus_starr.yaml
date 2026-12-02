@@ -27,7 +27,9 @@ services:
       WEBUI_PASSWORD: *qbittorrent-password
 
   starr:
-    image: ghcr.io/alexandrefoley/starrstack:latest 
+    # Alpine variant: OpenRC under tini. The image's tini entrypoint is PID 1
+    # (reaps orphans, forwards TERM/INT), so no runtime `init: true` is needed.
+    image: ghcr.io/alexandrefoley/starrstack:alpine
     container_name: starr
     restart: unless-stopped
     tty: true
