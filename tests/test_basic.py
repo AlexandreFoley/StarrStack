@@ -133,8 +133,8 @@ def test_opt_root_owned_not_group_writable(running_container):
 def test_unpackerr_environment_file_root_only(running_container, variant):
     """The unpackerr arr credentials must be root-only on disk. ubi keeps them
     in a systemd drop-in; alpine in /etc/conf.d/unpackerr (written by the
-    PID-1 harvest). Either way the daemon receives them via its environment,
-    not by reading the file."""
+    entrypoint harvest). Either way the daemon receives them via its
+    environment, not by reading the file."""
     path = ("/etc/systemd/system/unpackerr.service.d/environment.conf"
             if variant == "ubi"
             else "/etc/conf.d/unpackerr")
@@ -143,5 +143,64 @@ def test_unpackerr_environment_file_root_only(running_container, variant):
         capture_output=True, text=True, check=True,
     )
     assert result.stdout.strip() == "root 600", result.stdout
+
+
+def test_idle_init_does_not_busy_wait(running_container, variant, api_key, host_port):
+    """Issue #25: the OpenRC entrypoint must block while idle, not spin.
+
+    tini is PID 1; the entrypoint shell is its child. Once OpenRC has started
+    the services, the shell must be blocked waiting on its background sleep.
+    Sample the shell's CPU time for 2s and require < 20 clock ticks (0.2s at
+    100Hz); a bare `wait` loop would consume ~200 ticks.
+    """
+    if variant != "alpine":
+        pytest.skip("the busy-wait regression is specific to the OpenRC entrypoint")
+
+    # Wait for the stack to finish starting so the entrypoint is in its idle
+    # loop, not still running `openrc default`.
+    url = f"http://localhost:{host_port['7878']}/api/v3/system/status?apikey={api_key}"
+    assert wait_for_service(url), "Radarr did not respond within 120s"
+
+    script = r"""
+        # Find the shell that runs /sbin/init (tini's child). comm=init
+        # excludes tini itself, whose cmdline also contains /sbin/init.
+        pid=
+        for p in /proc/[0-9]*; do
+            [ "$(cat "$p/comm" 2>/dev/null)" = init ] || continue
+            case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+                *"/sbin/init"*) pid=${p#/proc/}; break ;;
+            esac
+        done
+        [ -n "$pid" ] || { echo "entrypoint not found" >&2; exit 1; }
+
+        # Wait for the idle loop's background sleep (the fix's blocking
+        # primitive) instead of sampling during `openrc default`.
+        found=0
+        for _ in $(seq 1 60); do
+            for p in /proc/[0-9]*; do
+                [ "$(awk '{print $4}' "$p/stat" 2>/dev/null)" = "$pid" ] || continue
+                if [ "$(cat "$p/comm" 2>/dev/null)" = sleep ]; then
+                    found=1
+                    break 2
+                fi
+            done
+            sleep 1
+        done
+        [ "$found" = 1 ] || { echo "entrypoint has no idle sleep" >&2; exit 1; }
+
+        before=$(awk '{print $14 + $15}' "/proc/$pid/stat")
+        sleep 2
+        after=$(awk '{print $14 + $15}' "/proc/$pid/stat")
+        echo $((after - before))
+    """
+    result = subprocess.run(
+        ["podman", "exec", running_container, "sh", "-c", script],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    ticks = int(result.stdout.strip())
+    assert ticks < 20, (
+        f"entrypoint used {ticks} CPU ticks in 2s; the bare `wait` loop is spinning"
+    )
 
 

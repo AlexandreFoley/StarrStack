@@ -116,10 +116,10 @@ def running_container(podman_client:PodmanClient, built_image, api_key, variant)
 
     podman's --systemd default is true and auto-detects systemd by the
     command being /sbin/init, so no flag is needed for the ubi image (its
-    /sbin/init really is systemd). The alpine image's /sbin/init is our OpenRC
-    wrapper, which the same heuristic would misdetect - forcing systemd=false
-    keeps podman's stop signal at SIGTERM so the wrapper's graceful
-    `openrc shutdown` path runs on podman stop.
+    /sbin/init really is systemd). The alpine image's entrypoint is tini,
+    which podman does not misdetect; systemd=false is kept explicit so the
+    stop signal stays SIGTERM for the wrapper's graceful `openrc shutdown`
+    path.
     """
     name = f"starr-test-{variant}-{uuid.uuid4()}"
     run_kwargs = dict(

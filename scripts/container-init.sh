@@ -1,9 +1,11 @@
 #!/bin/sh
-# Container init (PID 1) for the Starr stack image.
+# Container init (entrypoint) for the Starr stack image.
 #
-# Runs the same OpenRC runlevels openrc-init would (sysinit, boot, default),
-# but actually EXITS when a required oneshot fails, which stops the container
-# (FailureAction=exit parity with the ubi image).
+# tini is PID 1 (see alpine.dockerfile): it reaps orphaned children and
+# forwards SIGTERM/SIGINT to this script. The script runs the same OpenRC
+# runlevels openrc-init would (sysinit, boot, default), but actually EXITS when
+# a required oneshot fails, which stops the container (FailureAction=exit
+# parity with the ubi image).
 #
 # Why not openrc-init itself: openrc-init ends its shutdown path with
 # reboot(2), which the kernel denies inside a user-namespace container
@@ -17,8 +19,8 @@
 # --- per-service environment harvest ---
 # OpenRC's runlevel runner strips the container environment (env_filter() in
 # src/shared/misc.c keeps only a static allowlist + rc_env_allow). On ubi,
-# systemd's PassEnvironment scopes vars per unit; here PID 1 is the only
-# process with the full container env, so we write each service's variables
+# systemd's PassEnvironment scopes vars per unit; here the entrypoint is the
+# only process with the full container env, so we write each service's variables
 # into /etc/conf.d/<service>, which openrc-run sources for that service only.
 # Files are root-only: daemons receive the values through their process
 # environment, never by reading the files. This replaces rc_env_allow="*"
@@ -66,7 +68,7 @@ harvest_env() {
     write_env unpackerr 'UN_*'
     # ubi parity: initialize.sh derives the UN_RADARR_0_*/UN_SONARR_0_* values
     # from the arr API keys/ports (into a systemd drop-in there). Derive the
-    # same here from PID 1's env; appended after the UN_* copy so the derived
+    # same here from the container env; appended after the UN_* copy so the derived
     # values win, exactly like the drop-in clobbers on ubi.
     if [ -n "$RADARR__AUTH__APIKEY" ]; then
         printf 'export UN_RADARR_0_API_KEY=%s\n' "$(sq "$RADARR__AUTH__APIKEY")" >> /etc/conf.d/unpackerr
@@ -94,10 +96,15 @@ if [ -e /run/starr-failed ]; then
 	exit 1
 fi
 
-# Graceful shutdown on podman stop (openrc-init's signal handling).
+# Graceful shutdown on container stop (openrc-init's signal handling).
 trap 'openrc shutdown 2>/dev/null; exit 143' TERM INT
 
-# PID 1 duty: reap children until the container is stopped.
+# tini reaps orphaned children; this shell only has to stay alive and handle
+# the OpenRC shutdown trap. A bare `wait` returns immediately when the shell
+# has no tracked jobs, so `while :; do wait; done` busy-spins at 100% CPU.
+# Block on a background sleep instead; TERM/INT interrupts the wait, so the
+# trap runs immediately when the container is stopped.
 while :; do
-	wait
+	sleep 3600 &
+	wait $!
 done

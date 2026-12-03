@@ -185,6 +185,11 @@ The Quadlet example above uses:
 
 Adjust paths as needed for your setup.
 
+The checked-in `quadlet/starrstack/starr.container` unit uses the Alpine image
+(`:alpine`). That image ships tini as its entrypoint, so it needs no `Exec=`
+override and no `init`/`Init=` flag; tini reaps orphans and forwards
+`TERM`/`INT` to the OpenRC entrypoint.
+
 ## Advanced Configuration
 
 ### Changing Service Ports

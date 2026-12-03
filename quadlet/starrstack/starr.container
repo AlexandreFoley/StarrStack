@@ -4,10 +4,13 @@ Requires=qbittorrent.service
 After=qbittorrent.service
 
 [Container]
-Image=ghcr.io/alexandrefoley/starrstack:latest
+# Alpine variant: OpenRC under tini. The image's tini entrypoint is PID 1
+# (reaps orphans, forwards TERM/INT), so Init=true is not needed.
+Image=ghcr.io/alexandrefoley/starrstack:alpine
 ContainerName=starr
 Network=starrstack.network
 PodmanArgs=--tty # so the logs are visible with journalctl [--user] -u starr.service
+Tmpfs=/run
 PublishPort=7878:7878
 PublishPort=8989:8989
 PublishPort=9696:9696

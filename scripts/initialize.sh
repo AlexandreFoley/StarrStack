@@ -71,8 +71,9 @@ if [ -d /run/systemd/system ]; then
         SONARR__AUTH__APIKEY="$SONARR__AUTH__APIKEY" \
         PROWLARR__AUTH__APIKEY="$PROWLARR__AUTH__APIKEY"
 else
-    # PID 1 harvested the original container environment before initialize
-    # started. Add generated values to the per-service env files it created.
+    # The entrypoint harvested the original container environment before
+    # initialize started. Add generated values to the per-service env files it
+    # created.
     for svc in radarr sonarr prowlarr; do
         case "$svc" in
             radarr)    var=RADARR__AUTH__APIKEY ;;
@@ -104,8 +105,8 @@ fi
 
 # systemd build only (ubi). Unpackerr's UN_* env is a systemd drop-in there.
 # On the OpenRC build (alpine) the container runtime env is harvested
-# per-service into /etc/conf.d/<service> by container-init.sh (PID 1), which
-# openrc-run sources for that service alone; generated values are appended above.
+# per-service into /etc/conf.d/<service> by container-init.sh (the entrypoint),
+# which openrc-run sources for that service alone; generated values are appended above.
 if [ -d /run/systemd/system ]; then
     cat > /etc/systemd/system/unpackerr.service.d/environment.conf <<EOF
 [Service]
